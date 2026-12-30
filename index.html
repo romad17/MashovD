@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>לוח תלמיד — תצוגה אישית (לא רשמי)</title>
+<style>
+:root{--bg:#f4f5f8;--card:#fff;--ink:#1c2233;--mute:#687089;--line:#e3e6ee;--accent:#4453c9;--good:#1f8a5b;--mid:#b7791f;--bad:#c0392b}
+@media(prefers-color-scheme:dark){:root{--bg:#12141b;--card:#1b1e28;--ink:#eceef5;--mute:#98a0b8;--line:#2c3140;--accent:#8e9bff;--good:#4cc38a;--mid:#e0a84e;--bad:#ff7b6b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,Arial,sans-serif}
+main{max-width:1000px;margin:auto;padding:20px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+form{max-width:380px;margin:8vh auto}
+label{display:block;margin:10px 0 3px;color:var(--mute);font-size:13px}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 12px}
+form input,form select{width:100%}
+button{cursor:pointer}button.primary,button.on{background:var(--accent);border-color:var(--accent);color:var(--card)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}.bar .sp{flex:1}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:14px}
+.stats .card{margin:0}.num{font-size:30px;font-weight:650}
+.mute{color:var(--mute);font-size:13px}.err{color:var(--bad);margin-top:10px}
+.row{display:flex;gap:10px;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.good{color:var(--good)}.mid{color:var(--mid)}.bad{color:var(--bad)}
+.track{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:6px 0}
+.track i{display:block;height:100%;background:currentColor}
+details summary{cursor:pointer;list-style:none}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:640px}
+th,td{border:1px solid var(--line);padding:7px;text-align:center;vertical-align:top;font-size:13px}
+.today{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+"use strict";
+const app = document.getElementById("app");
+// Sign-in needs server.py, so any other host (e.g. GitHub Pages) shows the demo
+const DEMO = location.hash === "#demo" || (location.protocol !== "file:" && !["127.0.0.1","localhost"].includes(location.hostname));
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const day = d => d ? new Date(d).toLocaleDateString("he-IL",{day:"numeric",month:"numeric"}) : "";
+const tone = g => g >= 85 ? "good" : g >= 65 ? "mid" : "bad";
+const DAYS = ["ראשון","שני","שלישי","רביעי","חמישי","שישי"];
+let schools = [], children = [], child = 0, tab = "home", cache = {}, loginBody = null, challenge = null;
+
+async function api(path, body) {
+  const r = await fetch("/api/" + path, {
+    method: body ? "POST" : "GET",
+    headers: {"X-Local-App":"1", ...(body && {"Content-Type":"application/json"})},
+    body: body && JSON.stringify(body)
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.message || "שגיאה " + r.status), {status:r.status, reason:r.headers.get("Reason"), data});
+  return data;
+}
+
+/* ---------- sign in ---------- */
+async function showLogin(msg = "") {
+  app.innerHTML = `<form class="card" id="f"><h1>לוח תלמיד</h1>
+    <div class="mute">תצוגה אישית ולא רשמית של נתוני משו"ב, רצה רק על המחשב הזה</div>
+    <label>בית ספר</label><input id="school" list="schools" required placeholder="התחילו להקליד…"><datalist id="schools"></datalist>
+    <label>שנת לימודים</label><select id="year" required></select>
+    <label>שם משתמש</label><input id="user" autocomplete="username" required>
+    <label>סיסמה</label><input id="pass" type="password" autocomplete="current-password" required>
+    <p><button class="primary">כניסה</button></p><div class="err" id="err">${esc(msg)}</div></form>`;
+  const $ = id => document.getElementById(id);
+  try { schools = schools.length ? schools : await api("schools"); }
+  catch (e) { $("err").textContent = "לא ניתן לטעון את רשימת בתי הספר: " + e.message; return; }
+  $("schools").innerHTML = schools.map(s => `<option value="${esc(s.name)} (${esc(s.semel)})">`).join("");
+  const pick = () => schools.find(s => `${s.name} (${s.semel})` === $("school").value);
+  $("school").oninput = () => {
+    const s = pick();
+    if (s) $("year").innerHTML = [...s.years].sort((a,b) => b-a).map(y => `<option>${esc(y)}</option>`).join("");
+  };
+  const saved = localStorage.getItem("school");      // school name only, never credentials
+  if (saved) { $("school").value = saved; $("school").oninput(); }
+  $("f").onsubmit = async ev => {
+    ev.preventDefault();
+    const s = pick();
+    if (!s) return $("err").textContent = "בחרו בית ספר מהרשימה";
+    localStorage.setItem("school", $("school").value);
+    loginBody = {semel:s.semel, year:+$("year").value, username:$("user").value.trim(), password:$("pass").value,
+      appName:"info.mashov.students", apiVersion:"3.20210425", appVersion:"3.20210425", appBuild:"3.20210425",
+      deviceUuid:"chrome", devicePlatform:"chrome", deviceManufacturer:"win", deviceModel:"desktop", deviceVersion:"1"};
+    $("err").textContent = "מתחבר…";
+    try { signedIn(await api("login", loginBody)); }
+    catch (e) {
+      if (e.reason === "MfaRequired" && e.data.challengeId) { challenge = e.data; return showMfa(); }
+      $("err").textContent = "הכניסה נכשלה (" + (e.reason || e.status) + "). אם האתר דורש אימות נוסף, היכנסו פעם אחת באתר הרשמי.";
+    }
+  };
+}
+
+function showMfa(msg = "") {
+  app.innerHTML = `<form class="card" id="f"><h2>אימות נוסף</h2>
+    <div class="mute">הקוד נשלח ${challenge.maskedDestination ? "אל <bdi>" + esc(challenge.maskedDestination) + "</bdi>" : "אליכם"}</div>
+    <label>קוד אימות</label><input id="code" inputmode="numeric" autocomplete="one-time-code" required>
+    <p><button class="primary">אישור</button> <button type="button" id="again">שליחה חוזרת</button></p>
+    <div class="err" id="err">${esc(msg)}</div></form>`;
+  const $ = id => document.getElementById(id);
+  $("again").onclick = async () => {
+    try { challenge = await api("login/mfa/send", {challengeId:challenge.challengeId, method:challenge.method}); showMfa("נשלח קוד חדש"); }
+    catch (e) { $("err").textContent = "לא ניתן לשלוח כרגע (" + (e.reason || e.status) + ")"; }
+  };
+  $("f").onsubmit = async ev => {
+    ev.preventDefault();
+    const {password, ...rest} = loginBody;
+    try { signedIn(await api("login/mfa/verify", {...rest, challengeId:challenge.challengeId, code:$("code").value.trim(), rememberBrowser:false})); }
+    catch (e) { $("err").textContent = "הקוד לא התקבל (" + (e.reason || e.status) + ")"; }
+  };
+}
+
+function signedIn(res) {
+  loginBody = null;                                   // drop the password
+  const kids = res.accessToken?.children || [];
+  children = kids.length
+    ? kids.map(k => ({id:k.childGuid, name:k.privateName, cls:(k.classCode||"") + (k.classNum||"")}))
+    : [{id:res.credential.userId, name:"התלמיד/ה", cls:""}];
+  child = 0; cache = {}; load();
+}
+
+/* ---------- data ---------- */
+async function load() {
+  const id = children[child].id;
+  if (!cache[id]) {
+    app.innerHTML = `<p class="mute">טוען נתונים…</p>`;
+    const failed = [];
+    const get = (p, label) => api(p).catch(e => { if (e.status === 401) throw e; failed.push(label); return []; });
+    try {
+      const [grades, behave, homework, timetable, bells] = await Promise.all([
+        get(`students/${id}/grades`,"ציונים"), get(`students/${id}/behave`,"התנהגות"),
+        get(`students/${id}/homework`,"שיעורי בית"), get(`students/${id}/timetable`,"מערכת"), get("bells","צלצולים")]);
+      cache[id] = {grades, behave, homework, timetable, bells, failed};
+    } catch (e) { return showLogin("החיבור פג, היכנסו שוב"); }
+  }
+  render();
+}
+
+/* ---------- views ---------- */
+const empty = `<div class="mute">אין נתונים להצגה</div>`;
+const byDate = (a, k) => [...a].sort((x,y) => String(y[k]||"").localeCompare(String(x[k]||"")));
+const unjustified = b => b.justified < 0;
+const average = a => a.length ? Math.round(a.reduce((s,g) => s + g.grade, 0) / a.length) : null;
+const isScore = g => typeof g.grade === "number" && (g.grade > 0 || !g.rangeGrade);   // else a verbal grade
+const numeric = d => d.grades.filter(isScore);
+function subjectOf(d, h) {
+  return h.subjectName || d.timetable.find(t => t.groupDetails?.groupId === h.groupId)?.groupDetails.subjectName || "";
+}
+
+const gradeRow = g => `<div class="row"><div>${esc(g.subjectName)}<div class="mute">${esc(g.gradingEvent)} · ${day(g.eventDate)}</div></div>
+  <b class="${isScore(g) ? tone(g.grade) : ""}">${esc(isScore(g) ? g.grade : g.rangeGrade || "—")}</b></div>`;
+const behaveRow = b => `<div class="row"><div>${esc(b.achvaName)}<div class="mute">${esc(b.subject || b.subjectName || "")} · ${day(b.lessonDate)} · שיעור ${esc(b.lesson)} · ${esc(b.reporter || "")}</div></div>
+  <span class="${unjustified(b) ? "mid" : "mute"}">${unjustified(b) ? "ללא הצדקה" : b.justified > 0 ? esc(b.justification || "מוצדק") : ""}</span></div>`;
+const hwRow = (d, h) => `<div class="row"><div><b>${esc(subjectOf(d,h))}</b><div style="white-space:pre-wrap">${esc(h.homework)}</div></div>
+  <span class="mute">${day(h.lessonDate)}</span></div>`;
+const card = (title, rows) => `<div class="card"><h2>${title}</h2>${rows.join("") || empty}</div>`;
+
+const views = {
+  home(d) {
+    const since = new Date(Date.now() - 30*864e5).toISOString().slice(0,10);
+    const recent = a => a.filter(x => String(x.lessonDate || x.eventDate || "") >= since);
+    const g = numeric(d), avg = average(g);
+    const stat = (label, value, cls = "") => `<div class="card"><div class="mute">${label}</div><div class="num ${cls}">${value}</div></div>`;
+    return `<div class="stats">${stat("ממוצע ציונים", avg ?? "—", avg === null ? "" : tone(avg))}
+      ${stat("ציונים ב־30 יום", recent(d.grades).length)}
+      ${stat("אירועים ללא הצדקה (30 יום)", recent(d.behave).filter(unjustified).length)}
+      ${stat("שיעורי בית (30 יום)", recent(d.homework).length)}</div>
+      ${card("שיעורי בית אחרונים", byDate(d.homework,"lessonDate").slice(0,5).map(h => hwRow(d,h)))}
+      ${card("ציונים אחרונים", byDate(d.grades,"eventDate").slice(0,5).map(gradeRow))}
+      ${card("התנהגות — אחרונים", byDate(d.behave,"lessonDate").slice(0,5).map(behaveRow))}`;
+  },
+  grades(d) {
+    const groups = Object.groupBy(d.grades, g => g.subjectName || "אחר");
+    const rows = Object.entries(groups).map(([name, list]) => ({name, list, avg:average(list.filter(isScore))}))
+      .sort((a,b) => (a.avg ?? 999) - (b.avg ?? 999));
+    return rows.map(s => `<details class="card"><summary><div class="row"><h2>${esc(s.name)}</h2><b class="${s.avg === null ? "mute" : tone(s.avg)}">${s.avg ?? "—"}</b></div>
+      <div class="track ${s.avg === null ? "" : tone(s.avg)}"><i style="width:${Math.min(s.avg || 0, 100)}%"></i></div>
+      <div class="mute">${s.list.length} ציונים — לחצו לפירוט</div></summary>${byDate(s.list,"eventDate").map(gradeRow).join("")}</details>`).join("") || card("ציונים", []);
+  },
+  behave(d) {
+    const counts = Object.entries(Object.groupBy(d.behave, b => b.achvaName || "אחר")).sort((a,b) => b[1].length - a[1].length);
+    return card("לפי סוג", counts.map(([n,l]) => `<div class="row"><span>${esc(n)}</span><b>${l.length}</b></div>`))
+      + card("כל האירועים", byDate(d.behave,"lessonDate").map(behaveRow));
+  },
+  homework: d => card("שיעורי בית", byDate(d.homework,"lessonDate").map(h => hwRow(d,h))),
+  timetable(d) {
+    if (!d.timetable.length) return card("מערכת שעות", []);
+    const lessons = [...new Set(d.timetable.map(t => t.timeTable.lesson))].sort((a,b) => a-b);
+    const today = new Date().getDay() + 1;
+    const days = [1,2,3,4,5,6].filter(n => n < 6 || d.timetable.some(t => t.timeTable.day === 6));
+    const cls = n => n === today ? ' class="today"' : "";
+    const time = n => {
+      const b = d.bells.find(x => x.lessonNumber === n);
+      const hm = v => String(v || "").match(/\d\d:\d\d/)?.[0] || "";
+      return b ? `<div class="mute"><bdi>${hm(b.startTime)}–${hm(b.endTime)}</bdi></div>` : "";
+    };
+    return `<div class="card scroll"><table><tr><th>שיעור</th>${days.map(n => `<th${cls(n)}>${DAYS[n-1]}</th>`).join("")}</tr>
+      ${lessons.map(l => `<tr><th>${esc(l)}${time(l)}</th>${days.map(n => `<td${cls(n)}>${d.timetable.filter(t => t.timeTable.day === n && t.timeTable.lesson === l).map(t =>
+        `<b>${esc(t.groupDetails?.subjectName)}</b><div class="mute">${esc((t.groupDetails?.groupTeachers || []).map(x => x.teacherName).join(", "))} ${esc(t.timeTable.roomNum || "")}</div>`).join("")}</td>`).join("")}</tr>`).join("")}</table></div>`;
+  }
+};
+
+function render() {
+  const d = cache[children[child].id];
+  const tabs = {home:"סקירה", grades:"ציונים", behave:"התנהגות", homework:"שיעורי בית", timetable:"מערכת"};
+  app.innerHTML = `<div class="bar"><h1>לוח תלמיד</h1>${DEMO ? '<span class="mid">נתוני דמו בדויים</span>' : ""}<span class="sp"></span>
+    ${children.map((c,i) => `<button data-child="${i}" class="${i === child ? "on" : ""}">${esc(c.name)} ${esc(c.cls)}</button>`).join("")}</div>
+    <div class="bar">${Object.entries(tabs).map(([k,v]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${v}</button>`).join("")}
+    <span class="sp"></span><button id="refresh">רענון</button></div>
+    ${d.failed.length ? `<div class="card bad">לא נטענו: ${esc(d.failed.join(", "))}</div>` : ""}${views[tab](d)}`;
+  app.querySelectorAll("[data-child]").forEach(b => b.onclick = () => { child = +b.dataset.child; load(); });
+  app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+  document.getElementById("refresh").onclick = () => { if (!DEMO) { delete cache[children[child].id]; load(); } };
+}
+
+/* ---------- demo ---------- */
+function demo() {
+  const ago = n => new Date(Date.now() - n*864e5).toISOString().slice(0,10) + "T00:00:00";
+  const subj = ["מתמטיקה","אנגלית","מדעים","לשון","היסטוריה"];
+  children = [{id:"a", name:"נועה", cls:"ד2"}, {id:"b", name:"תמר", cls:"ז1"}];
+  for (const c of children) cache[c.id] = {failed:[],
+    grades:subj.flatMap((s,i) => [0,1].map(j => ({subjectName:s, gradingEvent:"בוחן " + (j+1), eventDate:ago(i*4+j*20), grade:95-i*9+j*3}))),
+    behave:[{achvaName:"איחור",subject:"לשון",lessonDate:ago(2),lesson:1,justified:-1,reporter:"מורה לדוגמה"},{achvaName:"חיסור",subject:"מדעים",lessonDate:ago(9),lesson:3,justified:1,justification:"אישור הורים"},{achvaName:"מילה טובה",subject:"אנגלית",lessonDate:ago(5),lesson:2,justified:0}],
+    homework:subj.slice(0,4).map((s,i) => ({subjectName:s, lessonDate:ago(i), homework:"עמוד " + (20+i) + ", תרגילים 1–4"})),
+    timetable:[1,2,3,4,5].flatMap(n => [1,2,3,4].map(l => ({timeTable:{day:n,lesson:l},groupDetails:{subjectName:subj[(n+l)%5],groupTeachers:[{teacherName:"מורה לדוגמה"}]}}))),
+    bells:[1,2,3,4].map(n => ({lessonNumber:n, startTime:`${String(7+n).padStart(2,"0")}:15`, endTime:`${String(8+n).padStart(2,"0")}:00`}))};
+  render();
+}
+
+if (location.protocol === "file:") app.innerHTML = `<div class="card"><h2>כדי לראות את הנתונים האמיתיים</h2>
+  <p>סגרו את הדף הזה, והפעילו את <bdi>start.bat</bdi> (או <bdi>python server.py</bdi>) מאותה תיקייה.</p></div>`;
+else DEMO ? demo() : showLogin();
+</script>
+</body>
+</html>
