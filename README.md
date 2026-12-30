@@ -1,6 +1,8 @@
 # MashovD
 
-An unofficial, personal dashboard for Mashov: grades, behavior, homework and timetable.
+**Unofficial and unaffiliated.** This is a personal project by a parent, not the
+Mashov website and not made, reviewed or endorsed by Mashov Ltd. It is a
+personal dashboard for data from Mashov: grades, behavior, homework and timetable.
 
 ## Run with your own data
 Needs Python 3. Double-click `start.bat` (Windows) or run `python server.py`.
