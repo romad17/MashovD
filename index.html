@@ -42,8 +42,9 @@ th,td{border:1px solid var(--line);padding:7px;text-align:center;vertical-align:
 <script>
 "use strict";
 const app = document.getElementById("app");
-// Sign-in needs server.py, so any other host (e.g. GitHub Pages) shows the demo
-const DEMO = location.hash === "#demo" || (location.protocol !== "file:" && !["127.0.0.1","localhost"].includes(location.hostname));
+// Sign-in needs server.py running on this machine (see server.py and README.md);
+// a page opened any other way (e.g. GitHub Pages, or this file double-clicked) can't reach Mashov.
+const CAN_RUN = location.protocol !== "file:" && ["127.0.0.1","localhost"].includes(location.hostname);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const day = d => d ? new Date(d).toLocaleDateString("he-IL",{day:"numeric",month:"numeric"}) : "";
 const tone = g => g >= 85 ? "good" : g >= 65 ? "mid" : "bad";
@@ -210,33 +211,32 @@ const views = {
 function render() {
   const d = cache[children[child].id];
   const tabs = {home:"סקירה", grades:"ציונים", behave:"התנהגות", homework:"שיעורי בית", timetable:"מערכת"};
-  app.innerHTML = `<div class="bar"><h1>לוח תלמיד</h1>${DEMO ? '<span class="mid">נתוני דמו בדויים</span>' : ""}<span class="sp"></span>
+  app.innerHTML = `<div class="bar"><h1>לוח תלמיד</h1><span class="sp"></span>
     ${children.map((c,i) => `<button data-child="${i}" class="${i === child ? "on" : ""}">${esc(c.name)} ${esc(c.cls)}</button>`).join("")}</div>
     <div class="bar">${Object.entries(tabs).map(([k,v]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${v}</button>`).join("")}
     <span class="sp"></span><button id="refresh">רענון</button></div>
     ${d.failed.length ? `<div class="card bad">לא נטענו: ${esc(d.failed.join(", "))}</div>` : ""}${views[tab](d)}`;
   app.querySelectorAll("[data-child]").forEach(b => b.onclick = () => { child = +b.dataset.child; load(); });
   app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
-  document.getElementById("refresh").onclick = () => { if (!DEMO) { delete cache[children[child].id]; load(); } };
+  document.getElementById("refresh").onclick = () => { delete cache[children[child].id]; load(); };
 }
 
-/* ---------- demo ---------- */
-function demo() {
-  const ago = n => new Date(Date.now() - n*864e5).toISOString().slice(0,10) + "T00:00:00";
-  const subj = ["מתמטיקה","אנגלית","מדעים","לשון","היסטוריה"];
-  children = [{id:"a", name:"נועה", cls:"ד2"}, {id:"b", name:"תמר", cls:"ז1"}];
-  for (const c of children) cache[c.id] = {failed:[],
-    grades:subj.flatMap((s,i) => [0,1].map(j => ({subjectName:s, gradingEvent:"בוחן " + (j+1), eventDate:ago(i*4+j*20), grade:95-i*9+j*3}))),
-    behave:[{achvaName:"איחור",subject:"לשון",lessonDate:ago(2),lesson:1,justified:-1,reporter:"מורה לדוגמה"},{achvaName:"חיסור",subject:"מדעים",lessonDate:ago(9),lesson:3,justified:1,justification:"אישור הורים"},{achvaName:"מילה טובה",subject:"אנגלית",lessonDate:ago(5),lesson:2,justified:0}],
-    homework:subj.slice(0,4).map((s,i) => ({subjectName:s, lessonDate:ago(i), homework:"עמוד " + (20+i) + ", תרגילים 1–4"})),
-    timetable:[1,2,3,4,5].flatMap(n => [1,2,3,4].map(l => ({timeTable:{day:n,lesson:l},groupDetails:{subjectName:subj[(n+l)%5],groupTeachers:[{teacherName:"מורה לדוגמה"}]}}))),
-    bells:[1,2,3,4].map(n => ({lessonNumber:n, startTime:`${String(7+n).padStart(2,"0")}:15`, endTime:`${String(8+n).padStart(2,"0")}:00`}))};
-  render();
+/* ---------- no access from here ---------- */
+function showSetupInstructions() {
+  app.innerHTML = `<div class="card"><h2>כדי לראות את הנתונים האמיתיים שלכם</h2>
+    <p>דף זה (${esc(location.hostname || "קובץ מקומי")}) אינו יכול להתחבר למשו"ב ישירות — משו"ב חוסם בקשות התחברות מאתרים אחרים, ולכן אין כאן גישה לנתונים אמיתיים ולא יוצגו נתוני דמו.</p>
+    <p><b>כדי להתחבר עם הנתונים האמיתיים שלכם, הריצו את הכלי על המחשב שלכם:</b></p>
+    <ol>
+      <li>הורידו את קובצי הפרויקט מ־<a href="https://github.com/romad17/MashovD" target="_blank" rel="noopener">github.com/romad17/MashovD</a> (כפתור <bdi>Code → Download ZIP</bdi>), וחלצו את הקובץ.</li>
+      <li>ודאו ש‑<a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 3</a> מותקן.</li>
+      <li>הריצו את <bdi>start.bat</bdi> (ב‑Windows) או <bdi>python server.py</bdi> בתיקייה שחולצה.</li>
+      <li>הדפדפן ייפתח בכתובת <bdi>http://127.0.0.1:8765/</bdi> — שם מתחברים עם שם המשתמש והסיסמה של משו"ב.</li>
+    </ol>
+    <p class="mute">הסיסמה מוקלדת שם ישירות מול משו"ב ולא נשמרת בשום מקום.</p>
+  </div>`;
 }
 
-if (location.protocol === "file:") app.innerHTML = `<div class="card"><h2>כדי לראות את הנתונים האמיתיים</h2>
-  <p>סגרו את הדף הזה, והפעילו את <bdi>start.bat</bdi> (או <bdi>python server.py</bdi>) מאותה תיקייה.</p></div>`;
-else DEMO ? demo() : showLogin();
+CAN_RUN ? showLogin() : showSetupInstructions();
 </script>
 </body>
 </html>

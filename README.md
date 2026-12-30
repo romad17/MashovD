@@ -10,6 +10,7 @@ The server listens on your machine only and does not save your password or data.
 
 ## Hosted copy
 A static host such as GitHub Pages cannot run `server.py`, and Mashov blocks
-direct browser requests from other sites, so a hosted copy shows made-up demo data.
+direct browser requests from other sites, so the hosted page can't show real
+(or demo) data — it shows instructions for running the tool locally instead.
 
 Do not commit real student data or credentials to this repository.
