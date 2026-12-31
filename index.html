@@ -42,9 +42,13 @@ th,td{border:1px solid var(--line);padding:7px;text-align:center;vertical-align:
 <script>
 "use strict";
 const app = document.getElementById("app");
-// Sign-in needs server.py running on this machine (see server.py and README.md);
-// a page opened any other way (e.g. GitHub Pages, or this file double-clicked) can't reach Mashov.
+// Sign-in needs either server.py running on this machine, or a configured
+// relay (see relay/worker.js and README.md) when opened any other way —
+// e.g. GitHub Pages, including from a phone.
 const CAN_RUN = location.protocol !== "file:" && ["127.0.0.1","localhost"].includes(location.hostname);
+const qsApi = new URLSearchParams(location.search).get("api");
+if (qsApi) { localStorage.setItem("relayBase", qsApi.replace(/\/+$/, "")); history.replaceState(null, "", location.pathname); }
+const relayBase = () => localStorage.getItem("relayBase") || "";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const day = d => d ? new Date(d).toLocaleDateString("he-IL",{day:"numeric",month:"numeric"}) : "";
 const tone = g => g >= 85 ? "good" : g >= 65 ? "mid" : "bad";
@@ -52,8 +56,10 @@ const DAYS = ["ראשון","שני","שלישי","רביעי","חמישי","שי
 let schools = [], children = [], child = 0, tab = "home", cache = {}, loginBody = null, challenge = null;
 
 async function api(path, body) {
-  const r = await fetch("/api/" + path, {
+  const base = CAN_RUN ? "/api/" : relayBase() + "/";
+  const r = await fetch(base + path, {
     method: body ? "POST" : "GET",
+    credentials: CAN_RUN ? "same-origin" : "include",
     headers: {"X-Local-App":"1", ...(body && {"Content-Type":"application/json"})},
     body: body && JSON.stringify(body)
   });
@@ -65,15 +71,20 @@ async function api(path, body) {
 /* ---------- sign in ---------- */
 async function showLogin(msg = "") {
   app.innerHTML = `<form class="card" id="f"><h1>לוח תלמיד</h1>
-    <div class="mute">כלי פרטי ולא רשמי, אינו אתר משו"ב ואינו קשור אליה. תצוגה אישית של הנתונים, רצה רק על המחשב הזה</div>
+    <div class="mute">כלי פרטי ולא רשמי, אינו אתר משו"ב ואינו קשור אליה. תצוגה אישית של הנתונים${CAN_RUN ? ", רצה רק על המחשב הזה" : ""}</div>
     <label>בית ספר</label><input id="school" list="schools" required placeholder="התחילו להקליד…"><datalist id="schools"></datalist>
     <label>שנת לימודים</label><select id="year" required></select>
     <label>שם משתמש</label><input id="user" autocomplete="username" required>
     <label>סיסמה</label><input id="pass" type="password" autocomplete="current-password" required>
-    <p><button class="primary">כניסה</button></p><div class="err" id="err">${esc(msg)}</div></form>`;
+    <p><button class="primary">כניסה</button></p><div class="err" id="err">${esc(msg)}</div>
+    ${CAN_RUN ? "" : `<p class="mute"><a href="#" id="changeRelay">שינוי כתובת הממסר</a></p>`}</form>`;
   const $ = id => document.getElementById(id);
+  if (!CAN_RUN) document.getElementById("changeRelay").onclick = ev => { ev.preventDefault(); localStorage.removeItem("relayBase"); showRelaySetup(); };
   try { schools = schools.length ? schools : await api("schools"); }
-  catch (e) { $("err").textContent = "לא ניתן לטעון את רשימת בתי הספר: " + e.message; return; }
+  catch (e) {
+    $("err").textContent = "לא ניתן לטעון את רשימת בתי הספר: " + e.message + (CAN_RUN ? "" : " — ודאו שכתובת הממסר נכונה ושהוא פרוס");
+    return;
+  }
   $("schools").innerHTML = schools.map(s => `<option value="${esc(s.name)} (${esc(s.semel)})">`).join("");
   const pick = () => schools.find(s => `${s.name} (${s.semel})` === $("school").value);
   $("school").oninput = () => {
@@ -221,22 +232,27 @@ function render() {
   document.getElementById("refresh").onclick = () => { delete cache[children[child].id]; load(); };
 }
 
-/* ---------- no access from here ---------- */
-function showSetupInstructions() {
-  app.innerHTML = `<div class="card"><h2>כדי לראות את הנתונים האמיתיים שלכם</h2>
-    <p>דף זה (${esc(location.hostname || "קובץ מקומי")}) אינו יכול להתחבר למשו"ב ישירות — משו"ב חוסם בקשות התחברות מאתרים אחרים, ולכן אין כאן גישה לנתונים אמיתיים ולא יוצגו נתוני דמו.</p>
-    <p><b>כדי להתחבר עם הנתונים האמיתיים שלכם, הריצו את הכלי על המחשב שלכם:</b></p>
-    <ol>
-      <li>הורידו את קובצי הפרויקט מ־<a href="https://github.com/romad17/MashovD" target="_blank" rel="noopener">github.com/romad17/MashovD</a> (כפתור <bdi>Code → Download ZIP</bdi>), וחלצו את הקובץ.</li>
-      <li>ודאו ש‑<a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 3</a> מותקן.</li>
-      <li>הריצו את <bdi>start.bat</bdi> (ב‑Windows) או <bdi>python server.py</bdi> בתיקייה שחולצה.</li>
-      <li>הדפדפן ייפתח בכתובת <bdi>http://127.0.0.1:8765/</bdi> — שם מתחברים עם שם המשתמש והסיסמה של משו"ב.</li>
-    </ol>
-    <p class="mute">הסיסמה מוקלדת שם ישירות מול משו"ב ולא נשמרת בשום מקום.</p>
-  </div>`;
+/* ---------- no access from here yet ---------- */
+function showRelaySetup(msg = "") {
+  app.innerHTML = `<form class="card" id="f"><h2>כדי להתחבר מהדף הזה</h2>
+    <p>דף זה (${esc(location.hostname || "קובץ מקומי")}) לא יכול לדבר עם משו"ב ישירות — משו"ב חוסם בקשות מאתרים אחרים. כדי להתחבר מכאן (כולל מהטלפון) צריך "ממסר" קטן, חד־פעמי להקמה.</p>
+    <p>אם כבר הקמתם ממסר (ראו <bdi>relay/worker.js</bdi> במאגר), הדביקו כאן את הכתובת שקיבלתם מ‑Cloudflare (נגמרת ב‑<bdi>workers.dev</bdi>):</p>
+    <label>כתובת הממסר</label><input id="relay" placeholder="https://mashovd-relay.your-name.workers.dev" required>
+    <p><button class="primary">שמירה והמשך</button></p>
+    <div class="err" id="err">${esc(msg)}</div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <p class="mute">עוד לא הקמתם ממסר? ההוראות המלאות נמצאות ב‑README של המאגר. לחלופין, על מחשב (לא טלפון) אפשר להריץ את הכלי מקומית: הורידו את קובצי הפרויקט, ודאו ש‑Python 3 מותקן, והריצו את <bdi>start.bat</bdi> או <bdi>python server.py</bdi>.</p>
+  </form>`;
+  document.getElementById("f").onsubmit = ev => {
+    ev.preventDefault();
+    const v = document.getElementById("relay").value.trim().replace(/\/+$/, "");
+    if (!/^https:\/\/[\w.-]+\.workers\.dev$/.test(v)) return showRelaySetup("זו לא נראית ככתובת workers.dev תקינה");
+    localStorage.setItem("relayBase", v);
+    showLogin();
+  };
 }
 
-CAN_RUN ? showLogin() : showSetupInstructions();
+CAN_RUN || relayBase() ? showLogin() : showRelaySetup();
 </script>
 </body>
 </html>
